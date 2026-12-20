@@ -354,7 +354,8 @@ void hook_map_timer(::Ctx* c, uint64_t, void*) {
     count(kMap);
 }
 // map cursor hold delay: w11 = min(count, 7) + 1 is about to be stored (1 on the press frame). The cursor slides on at 8, so the count is
-// kept at 7 until 7 frames of 1/30 s have passed since the press frame (see the top of the file).
+// kept at 7 until 7 frames of 1/30 s have passed since the press frame (see the top of the file). Whether to hold it comes from the target
+// (count_scale), not from this frame's s: a slow frame at 60 or 120 fps has s = 1 too, and must not let the 8 through early.
 std::mutex g_hold_mu;
 std::unordered_map<uint64_t, float> g_hold;   // cursor (x19) -> 30 fps frames held since the press frame; under g_hold_mu
 float cursor_held(uint64_t cursor, uint32_t n, float s) {
@@ -369,19 +370,21 @@ void hook_cursor_hold(::Ctx* c, uint64_t, void*) {
     if (n < 1 || n > 8) return;
     const float s = scale(kMap);
     const float held = cursor_held(c->x[19], n, s);
-    if (full(s) || n == 1) return;
+    if (full(count_scale(kMap)) || n == 1) return;
     c->x[11] = held >= 6.999f ? 8u : std::min(n, 7u);
     count(kMap);
 }
 // world map cursor hold delay: w8 = min(count, 7) + 1 is about to be stored (1 on the press frame). The next frame moves freely when the
-// count it reads is 7 or more, so the count is kept at 6 until the time held will have reached 7 frames of 1/30 s by then.
+// count it reads is 7 or more, so the count is kept at 6 until the time held will have reached 7 frames of 1/30 s by then. The next frame
+// is reckoned at the target's step (count_scale), not at this frame's s, which after a slow frame would bring the release forward.
 void hook_gmap_cursor_hold(::Ctx* c, uint64_t, void*) {
     const uint32_t n = static_cast<uint32_t>(c->x[8]);
     if (n < 1 || n > 8) return;
     const float s = scale(kMap);
     const float held = cursor_held(c->x[19], n, s);
-    if (full(s) || n == 1 || n == 8) return;   // 8: already moving freely
-    c->x[8] = held + s >= 6.999f ? std::max(n, 7u) : std::min(n, 6u);
+    const float step = count_scale(kMap);
+    if (full(step) || n == 1 || n == 8) return;   // 8: already moving freely
+    c->x[8] = held + step >= 6.999f ? std::max(n, 7u) : std::min(n, 6u);
     count(kMap);
 }
 // PhysX substeps of the frame's step: w8 = 2, w9 = 4 (when sped up) -> about 1/60 s each
